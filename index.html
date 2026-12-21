@@ -150,9 +150,39 @@
       section { padding: 64px 0; }
       .btn.ghost { margin: 12px 0 0; }
     }
+
+    /* ===== Scroll-driven background block (mortar -> materialized block) ===== */
+    :root { --veil: .62; --veil-alt: .72; }
+    #bg3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    #bg3d canvas { display: block; width: 100%; height: 100%; }
+    main, footer { position: relative; z-index: 1; }
+    footer { background: rgba(38,42,48,.92); }
+    section:not(.alt) { background: rgba(38,42,48,var(--veil)); }
+    .alt { background: rgba(48,53,61,var(--veil-alt)); }
+    section.hero { background: transparent; min-height: calc(100vh - 72px); min-height: calc(100svh - 72px); display: flex; align-items: center; }
+    .hero .wrap { width: 100%; }
+    @media (min-width: 900px) { section.hero { text-align: left; } .hero p { margin: 0 0 28px; } }
+    section.finale { background: transparent; padding: 0; height: 130vh; }
+    .fin-sticky { position: sticky; top: 72px; height: calc(100vh - 72px); display: flex; flex-direction: column; padding: 24px 0; text-align: center; }
+    .fin-sticky .wrap { width: 100%; }
+    #inspect { flex: 1; min-height: 40vh; cursor: grab; touch-action: pan-y; }
+    #inspect:active { cursor: grabbing; }
+    .fin-sticky .hint { margin: 0; }
+    .tag { position: absolute; left: 0; top: 0; display: flex; align-items: center; font-size: .68rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; color: #fff; opacity: 0; will-change: transform, opacity; }
+    .tag i { width: 9px; height: 9px; margin-left: -4.5px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 4px rgba(255,171,107,.25); }
+    .tag span { padding: 3px 8px 3px 0; background: rgba(38,42,48,.65); }
+    .tag span::before { content: ""; display: inline-block; width: 24px; height: 1px; background: #fff; vertical-align: middle; margin-right: 8px; }
+    .ctl2 { opacity: 0; pointer-events: none; text-align: center; padding: 0 16px; }
+    .ctl2 .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin: 10px 0; }
+    .ctl2 button { font: 700 .68rem "Montserrat", system-ui, sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--white); background: rgba(255,255,255,.06); border: 1px solid var(--azure-line); padding: 9px 16px; border-radius: 999px; cursor: pointer; transition: all .2s; }
+    .ctl2 button:hover { border-color: var(--orange); color: var(--orange); }
+    .ctl2 button[aria-pressed="true"] { background: var(--orange); border-color: var(--orange); color: var(--azure); }
+    .fit { color: var(--muted); font-size: .72rem; letter-spacing: .05em; }
+    .fit b { color: var(--orange); }
   </style>
 </head>
 <body>
+  <div id="bg3d" aria-hidden="true"></div>
 
   <header>
     <div class="wrap nav">
@@ -294,6 +324,21 @@
         </ul>
       </div>
     </section>
+    <!-- FINALE: the fully manifested block (drag to rotate) -->
+    <section id="finale" class="finale">
+      <div class="fin-sticky">
+        <div class="wrap">
+          <p class="eyebrow" id="finEyebrow">The Finished Block</p>
+          <h2 id="finTitle">Poured. Cured. <span class="accent">Ready to build.</span></h2>
+        </div>
+        <div id="inspect" role="img" aria-label="Interactive 3D model of the Breccia block. Drag to rotate."></div>
+        <div class="ctl2" id="ctl2">
+          <p class="fit" id="fit"></p>
+          <div class="row"><button type="button" id="bAuto" aria-pressed="true">Auto-Rotate</button><button type="button" id="bReset">Reset View</button></div>
+          <p class="hint">Drag to rotate &middot; right-drag to pan &middot; Ctrl/&#8984; + scroll or pinch to zoom</p>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer>
@@ -320,7 +365,10 @@
     endChannelRadius: 25,   // radius of the half-round channel in each short end
     edgeRadius: 1.5,        // small rounding on outer edges
     roughness: 0.7,         // pitting depth of the concrete surface (0 = perfectly smooth)
-    cellSize: 1.6           // mesh resolution (smaller = finer but slower to build)
+    cellSize: 1.6,          // mesh resolution (smaller = finer but slower to build)
+    rebarDiameter: 10,      // overall diameter of the deformed bar, measured over the rib crests
+    rebarSeatOffsetY: 6.8,  // how far the bar axis sits below the top face (groove radius - bar radius - 0.2 mm contact)
+    rebarOverhang: 60       // how far the bar extends past each end of the block
   };
 
   /* ---------- procedural noise ---------- */
@@ -398,7 +446,7 @@
         quad(cell[ci(i - 1, j - 1, k)], cell[ci(i, j - 1, k)], cell[ci(i, j, k)], cell[ci(i - 1, j, k)], !s);
     }
 
-    const vc = pos.length / 3, normals = new Float32Array(vc * 3), colors = new Float32Array(vc * 3), e = h * 0.5;
+    const vc = pos.length / 3, normals = new Float32Array(vc * 3), colors = new Float32Array(vc * 3), uvs = new Float32Array(vc * 2), e = h * 0.5;
     for (let v = 0; v < vc; v++) {
       const x = pos[v * 3], y = pos[v * 3 + 1], z = pos[v * 3 + 2];
       let gx = sdf(x + e, y, z) - sdf(x - e, y, z), gy = sdf(x, y + e, z) - sdf(x, y - e, z), gz = sdf(x, y, z + e) - sdf(x, y, z - e);
@@ -406,16 +454,22 @@
       normals[v * 3] = gx / l; normals[v * 3 + 1] = gy / l; normals[v * 3 + 2] = gz / l;
       const shade = 0.27 * (0.8 + 0.34 * (fbm(x * 0.07, y * 0.07, z * 0.07) - 0.5) + 0.16 * (vnoise(x * 1.6, y * 1.6, z * 1.6) - 0.5));
       colors[v * 3] = shade; colors[v * 3 + 1] = shade; colors[v * 3 + 2] = shade;
+      const ax_ = Math.abs(gx), ay_ = Math.abs(gy), az_ = Math.abs(gz);
+      if (ax_ >= ay_ && ax_ >= az_) { uvs[v * 2] = z / 150; uvs[v * 2 + 1] = y / 150; }
+      else if (ay_ >= az_) { uvs[v * 2] = x / 150; uvs[v * 2 + 1] = z / 150; }
+      else { uvs[v * 2] = x / 150; uvs[v * 2 + 1] = y / 150; }
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
     g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    g.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
     return g;
   }
 
 
+  window.BRECCIA = { buildGeometry: buildGeometry, fbm: fbm, vnoise: vnoise, dims: Object.assign({}, BLOCK_DIMENSIONS) };
   const D = BLOCK_DIMENSIONS;
   const host = document.getElementById("block3d");
   const label = document.getElementById("block3dLabel");
@@ -551,6 +605,304 @@
   ["about", "features", "how", "specs", "contact"].forEach(function (id) {
     var el = document.getElementById(id); if (el) io.observe(el);
   });
+})();
+</script>
+<script>
+/* Page-long scrollytelling: hero = mortar only, block materializes as you scroll, fully formed at the bottom */
+(function () {
+  "use strict";
+  const B = window.BRECCIA;
+  if (!window.THREE || !B) return;
+  const D = Object.assign({}, B.dims, { cellSize: 2 });   // dimensions come from BLOCK_DIMENSIONS above (this copy builds a slightly coarser mesh)
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+  const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const host = document.getElementById("bg3d"), zone = document.getElementById("inspect");
+  if (!host || !zone) return;
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.15;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.localClippingEnabled = true;
+  host.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, 1, 10, 8000);
+  const vt = Math.tan(THREE.MathUtils.degToRad(17));
+  const TY0 = D.height * 1.08, TY1 = D.height * 0.45;
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x9096a0, 0.85));
+  const key = new THREE.DirectionalLight(0xffffff, 1.2);
+  key.position.set(-D.length * 0.7, D.height * 3, D.length * 0.9);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0004; key.shadow.normalBias = 1; key.shadow.radius = 5;
+  Object.assign(key.shadow.camera, { left: -D.length, right: D.length, top: D.length, bottom: -D.length, near: 10, far: D.height * 10 });
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0xdfe6ff, 0.4);
+  fill.position.set(D.length, D.height, -D.length);
+  scene.add(fill);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(D.length * 12, D.length * 12), new THREE.ShadowMaterial({ opacity: 0.5 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.y = -0.3; ground.receiveShadow = true;
+  scene.add(ground);
+
+  /* concrete texture + material with rising clip plane and wet-to-cured shader */
+  function noiseTex() {
+    const c = document.createElement("canvas"); c.width = c.height = 256;
+    const x = c.getContext("2d"); x.fillStyle = "#808080"; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 9000; i++) {
+      const g = (Math.random() * 255) | 0;
+      x.fillStyle = "rgba(" + g + "," + g + "," + g + "," + Math.random() * 0.35 + ")";
+      x.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2);
+    }
+    for (let i = 0; i < 140; i++) {
+      const r = 2 + Math.random() * 7, px = Math.random() * 256, py = Math.random() * 256;
+      const gr = x.createRadialGradient(px, py, 0, px, py, r);
+      gr.addColorStop(0, Math.random() < 0.6 ? "rgba(20,20,20,.55)" : "rgba(240,240,240,.35)");
+      gr.addColorStop(1, "rgba(128,128,128,0)");
+      x.fillStyle = gr; x.fillRect(px - r, py - r, r * 2, r * 2);
+    }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+  }
+  const tex = noiseTex(), plane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  const U = { uLevel: { value: 0 }, uBand: { value: 55 }, uWet: { value: 1 }, uGlow: { value: 1 } };
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1.7, metalness: 0, bumpMap: tex, bumpScale: 2, roughnessMap: tex,
+    side: THREE.DoubleSide, clippingPlanes: [plane], clipShadows: true });
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying float vWY;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWY = (modelMatrix * vec4(transformed, 1.0)).y;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vWY; uniform float uLevel, uBand, uWet, uGlow;")
+      .replace("#include <color_fragment>", "#include <color_fragment>\nfloat wet = gl_FrontFacing ? smoothstep(uLevel - uBand, uLevel, vWY) * uWet : 1.0;\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.11, 0.1, 0.09), wet);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.08, wet);")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.55, 0.28) * exp(-pow((vWY - uLevel) / 2.2, 2.0)) * uGlow;");
+  };
+  setTimeout(() => {                                   // heavy build is deferred so the hero pour starts smoothly
+    const m = new THREE.Mesh(B.buildGeometry(D), mat);
+    m.castShadow = true; m.receiveShadow = true; scene.add(m);
+  }, 900);
+
+  /* ---------- deformed steel rebar (ribbed, weathered) seated in the top groove ---------- */
+  const rr = D.rebarDiameter / 2, Lb = D.length + 2 * D.rebarOverhang, seatY = D.height - D.rebarSeatOffsetY;
+  function buildRebar() {
+    const NX = Math.ceil(Lb), NR = 28, pitch = D.rebarDiameter * 0.65, rc = rr * 0.9, N = (NX + 1) * NR;
+    const pos = new Float32Array(N * 3), col = new Float32Array(N * 3), rust = new Float32Array(N), idx = [];
+    for (let i = 0; i <= NX; i++) {
+      const x = -Lb / 2 + (i / NX) * Lb;
+      for (let j = 0; j < NR; j++) {
+        const th = (j / NR) * Math.PI * 2, n = i * NR + j;
+        const ph = (((x / pitch + th / (Math.PI * 2)) % 1) + 1) % 1;                       // helical transverse ribs (one pitch per turn, so the seam is continuous)
+        const tr = Math.exp(-Math.pow((ph - 0.5) / 0.17, 2)), lr = Math.pow(Math.max(0, Math.cos(2 * th)), 14);   // + two longitudinal ribs
+        const r = rc + (rr - rc) * Math.min(1, 0.9 * tr + lr);                              // rib crests = nominal rebarDiameter
+        pos[n * 3] = x; pos[n * 3 + 1] = r * Math.cos(th); pos[n * 3 + 2] = r * Math.sin(th);
+        const w = B.fbm(x * 0.04, th * 1.5, 3.7) + 0.25 * (B.vnoise(x * 0.9, th * 3, 1.1) - 0.5);
+        const ru = clamp((w - 0.6) / 0.2, 0, 1), sh = 0.07 + 0.04 * B.vnoise(x * 0.3, th * 2, 9);   // dark mill-scale steel, rust patches
+        rust[n] = ru;
+        col[n * 3] = sh + (0.34 - sh) * ru; col[n * 3 + 1] = sh * 1.05 + (0.13 - sh * 1.05) * ru; col[n * 3 + 2] = sh * 1.1 + (0.05 - sh * 1.1) * ru;
+        if (i < NX) { const a = n, b = i * NR + (j + 1) % NR, c = a + NR, d = b + NR; idx.push(a, b, c, b, d, c); }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    g.setAttribute("aRust", new THREE.BufferAttribute(rust, 1));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(idx), 1));
+    g.computeVertexNormals();
+    return g;
+  }
+  const barMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.5, roughness: 0.55, side: THREE.DoubleSide, transparent: true });
+  barMat.onBeforeCompile = (sh) => {                                                      // rust = rougher and less metallic
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute float aRust; varying float vRust;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvRust = aRust;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vRust;")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(0.38, 0.92, vRust);")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(0.6, 0.1, vRust);");
+  };
+  const bar = new THREE.Mesh(buildRebar(), barMat);
+  bar.castShadow = true; bar.receiveShadow = true; bar.visible = false;
+  bar.position.set(-(D.length / 2 + Lb / 2 + 20), seatY, 0);
+  scene.add(bar);
+  const hlMat = new THREE.MeshBasicMaterial({ color: 0xffab6b, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  const hl = new THREE.Mesh(new THREE.CylinderGeometry(D.topGrooveRadius - 0.15, D.topGrooveRadius - 0.15, D.length, 32, 1, true, Math.PI, Math.PI), hlMat);
+  hl.rotation.z = Math.PI / 2; hl.position.set(0, D.height, 0); hl.visible = false;   // lower half of the groove surface = the clearance-check highlight
+  scene.add(hl);
+
+  /* fit check: bar Ø vs groove R, computed from BLOCK_DIMENSIONS */
+  const grooveR = D.topGrooveRadius, seat = D.rebarSeatOffsetY;
+  const baseClr = grooveR - (seat + rr), sideClr = Math.sqrt(Math.max(0, grooveR * grooveR - seat * seat)) - rr;
+  const overlap = Math.max(0, -Math.min(baseClr, sideClr));
+  document.getElementById("fit").innerHTML = "Fit check &middot; &Oslash;" + D.rebarDiameter + " mm bar in R" + grooveR + " mm groove &middot; side clearance " + sideClr.toFixed(1) +
+    " mm each side &middot; <b>wall intersection " + overlap.toFixed(1) + " mm</b>";
+
+  /* callout labels */
+  const hx = D.length / 2, labels = [
+    { t: "3 vertical cores", a: new THREE.Vector3(-D.coreSpacing * (D.coreCount - 1) / 2, D.height, D.coreRadius * 0.9), n: new THREE.Vector3(0, 1, 0) },
+    { t: "Top U-groove", a: new THREE.Vector3(D.coreSpacing / 2, D.height - D.topGrooveRadius * 0.9, 0), n: new THREE.Vector3(0, 1, 0) },
+    { t: "End recess", a: new THREE.Vector3(hx - D.endChannelRadius, D.height * 0.5, 0), n: new THREE.Vector3(1, 0, 0) },
+    { t: "End recess", a: new THREE.Vector3(-hx + D.endChannelRadius, D.height * 0.5, 0), n: new THREE.Vector3(-1, 0, 0) },
+    { t: D.rebarDiameter + " mm rebar", a: new THREE.Vector3(hx + D.rebarOverhang * 0.7, seatY, 0), n: new THREE.Vector3(1, 0, 0), rb: true }
+  ];
+  labels.forEach((l) => {
+    l.el = document.createElement("div"); l.el.className = "tag";
+    l.el.innerHTML = "<i></i><span>" + l.t + "</span>"; host.appendChild(l.el);
+  });
+  const v3 = new THREE.Vector3(), toCam = new THREE.Vector3();
+  const STAGES = [
+    ["The Finished Block", 'Poured. Cured. <span class="accent">Ready to build.</span>'],
+    ["Rebar Lock-In", 'Steel seats <span class="accent">in the groove.</span>'],
+    ["Inspect", 'Check the fit. <span class="accent">Turn it over.</span>']
+  ];
+  let stage = 0;
+  const eyebrow = document.getElementById("finEyebrow"), title = document.getElementById("finTitle"), ctl2 = document.getElementById("ctl2");
+
+  const mold = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(D.length + 6, D.height + 6, D.width + 6)),
+    new THREE.LineDashedMaterial({ color: 0x9aa1ad, dashSize: 9, gapSize: 6, transparent: true }));
+  mold.computeLineDistances(); mold.position.set(0, D.height / 2, 0); scene.add(mold);
+
+  /* mortar particles */
+  const NP = 1400, pp = new Float32Array(NP * 3), pv = new Float32Array(NP * 3), ps = new Uint8Array(NP).fill(2), pl = new Float32Array(NP);
+  const streams = [];
+  for (let i = 0; i <= D.coreCount; i++) streams.push((i - D.coreCount / 2) * D.coreSpacing);
+  const dc = document.createElement("canvas"); dc.width = dc.height = 32;
+  const dx = dc.getContext("2d"); dx.fillStyle = "#fff"; dx.beginPath(); dx.arc(16, 16, 14, 0, 6.2832); dx.fill();
+  const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(pp, 3));
+  const pts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xb9b1a4, size: 7, map: new THREE.CanvasTexture(dc), alphaTest: 0.3, transparent: true, depthWrite: false }));
+  pts.frustumCulled = false; scene.add(pts);
+  let spawnTop = 480;
+  function spawn(i) {
+    const k = i * 3;
+    pp[k] = streams[i % streams.length] + (Math.random() - 0.5) * 10;
+    pp[k + 1] = spawnTop + Math.random() * 260;
+    pp[k + 2] = (Math.random() - 0.5) * D.width * 0.5;
+    pv[k] = pv[k + 2] = 0; pv[k + 1] = -(640 + Math.random() * 160); ps[i] = 0;
+  }
+
+  /* camera: scripted by page progress q, free OrbitControls on the finale */
+  const controls = new THREE.OrbitControls(camera, zone);
+  zone.addEventListener("wheel", (e) => {              // plain wheel keeps scrolling the page; Ctrl/Cmd + wheel (or pinch) zooms
+    controls.enableZoom = e.ctrlKey || e.metaKey; setTimeout(() => { controls.enableZoom = true; }, 0);
+  }, { passive: true });
+  controls.enabled = false; controls.enableDamping = true; controls.enablePan = true;
+  controls.minDistance = 200; controls.maxDistance = 1400; controls.autoRotate = true;
+  zone.style.touchAction = "pan-y";
+  let reset = false;
+  zone.addEventListener("pointerdown", () => { reset = false; });
+  document.getElementById("bAuto").addEventListener("click", function () { controls.autoRotate = !controls.autoRotate; this.setAttribute("aria-pressed", String(controls.autoRotate)); });
+  document.getElementById("bReset").addEventListener("click", () => { reset = true; });
+
+  let R0 = 900, R1 = 470, side = 0;
+  const A = new THREE.Vector3(), T = new THREE.Vector3(), tgtCur = new THREE.Vector3(0, TY0, 0);
+  function pose(q, k) {                                 // k = 0..1 progress of the timed rebar insertion
+    k = k || 0;
+    const tp = sstep(0.1, 0.8, q), u = sstep(0, 0.45, k), rb = sstep(0.1, 0.8, k);   // rb = low-angle end view for the rebar
+    const az = lerp(tp * 0.5 + u * (Math.PI * 1.5 + 0.28), Math.PI * 2 + 1.0, rb);
+    const el = THREE.MathUtils.degToRad(lerp(lerp(lerp(16, 22, tp), 36, u), 13, rb));
+    const R = lerp(lerp(lerp(R0, (R0 + R1) / 2, tp), R1, u), R1 * 0.95, rb);
+    T.set(0, lerp(lerp(lerp(TY0, TY1 + 30, tp), TY1, u), D.height * 0.8, rb), 0);
+    A.set(Math.sin(az) * Math.cos(el) * R, Math.sin(el) * R + T.y, Math.cos(az) * Math.cos(el) * R);
+  }
+  let W = 1, Hh = 1;
+  function resize() {
+    W = Math.max(host.clientWidth, 1); Hh = Math.max(host.clientHeight, 1);
+    renderer.setSize(W, Hh, false);
+    camera.aspect = W / Hh; camera.updateProjectionMatrix();
+    const fitW = (D.length * 1.25) / (2 * vt * camera.aspect);
+    R0 = Math.max(900, fitW * 1.05); R1 = Math.max(470, fitW);
+    spawnTop = TY0 + R0 * vt * 1.04;
+    side = camera.aspect > 1.15 ? 0.2 : 0;               // desktop: block sits right of the copy until the finale
+  }
+  new ResizeObserver(resize).observe(host); resize();
+  pose(0); camera.position.copy(A); tgtCur.copy(T); camera.lookAt(tgtCur);
+
+  /* page progress: each section is one equal step, so the block tracks the content */
+  const els = ["about", "features", "how", "specs", "contact", "finale"].map((id) => document.getElementById(id));
+  function pageProgress() {
+    const y = window.pageYOffset, s = [0];
+    els.forEach((el) => s.push(el.getBoundingClientRect().top + y));
+    s.push(Math.max(document.documentElement.scrollHeight - window.innerHeight, s[s.length - 1] + 1));
+    let i = 0; while (i < s.length - 2 && y >= s[i + 1]) i++;
+    return (i + clamp((y - s[i]) / (s[i + 1] - s[i] || 1), 0, 1)) / (s.length - 1);
+  }
+
+  const H = D.height, t0 = performance.now();
+  function levelAt(q) {
+    if (q < 0.143) return H * (0.03 + 0.02 * sstep(0, 0.143, q));                     // hero: just a thin pool of mortar
+    return H * (0.05 + 0.98 * sstep(0, 1, clamp((q - 0.143) / 0.657, 0, 1)));          // rises through the page, full by ~80 %
+  }
+  let last = t0, p = pageProgress(), inspect = false, ins = 0;
+  (function frame(now) {
+    requestAnimationFrame(frame);
+    now = now || last;
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    p += (pageProgress() - p) * (1 - Math.exp(-dt * 5));
+
+    const level = levelAt(p);
+    plane.constant = level; U.uLevel.value = level;
+    U.uWet.value = 1 - sstep(0.78, 0.86, p);
+    U.uGlow.value = 0.9 * (1 - sstep(0.7, 0.8, p));
+    mold.material.opacity = 1 - sstep(0.72, 0.86, p); mold.visible = mold.material.opacity > 0.01;
+
+    const pour = clamp((now - t0) / 1500, 0, 1) * (1 - sstep(0.7, 0.8, p)), active = Math.floor(NP * pour);
+    for (let i = 0; i < NP; i++) {
+      const k = i * 3;
+      if (i >= active) { ps[i] = 2; pp[k + 1] = -9999; continue; }
+      if (ps[i] === 2) spawn(i);
+      if (ps[i] === 0) {
+        pp[k + 1] += pv[k + 1] * dt;
+        if (pp[k + 1] <= level) {
+          ps[i] = 1; pl[i] = 0.25 + Math.random() * 0.3; pp[k + 1] = level;
+          pv[k] = (Math.random() - 0.5) * 260; pv[k + 2] = (Math.random() - 0.5) * 140; pv[k + 1] = 90 + Math.random() * 190;
+        }
+      } else {
+        pv[k + 1] -= 1900 * dt;
+        pp[k] += pv[k] * dt; pp[k + 1] += pv[k + 1] * dt; pp[k + 2] += pv[k + 2] * dt;
+        if (pp[k + 1] < level) { pp[k + 1] = level; pv[k + 1] *= -0.15; pv[k] *= 0.6; pv[k + 2] *= 0.6; }
+        pl[i] -= dt; if (pl[i] <= 0) spawn(i);
+      }
+    }
+    pg.attributes.position.needsUpdate = true;
+
+    ins = clamp(ins + (p > 0.83 ? dt : -dt) / 1.8, 0, 1);   // insertion plays on its own (~1.8 s) once the contact section is passed, and reverses on scroll-back
+    pose(p, ins);
+    if (ins < 0.98) {
+      if (inspect) { inspect = false; controls.enabled = false; tgtCur.copy(controls.target); }
+      const k = 1 - Math.exp(-dt * 7);
+      camera.position.lerp(A, k); tgtCur.lerp(T, k); camera.lookAt(tgtCur);
+    } else {
+      if (!inspect) { inspect = true; controls.target.copy(T); controls.enabled = true; }
+      controls.autoRotateSpeed = 0.35 * dt * 573;       // slow auto-rotate, ~0.35 rad/s on any refresh rate
+      if (reset) { const k = 1 - Math.exp(-dt * 5); camera.position.lerp(A, k); controls.target.lerp(T, k); if (camera.position.distanceTo(A) < 1) reset = false; }
+      controls.update();
+    }
+    // rebar slides into the groove, fit check, callouts and finale UI
+    const bo = sstep(0, 0.15, ins), sl = sstep(0.1, 0.75, ins), fit = sstep(0.75, 0.9, ins);
+    bar.visible = bo > 0.01; barMat.opacity = bo;
+    bar.position.x = -(D.length / 2 + Lb / 2 + 20) * (1 - sl);
+    hl.visible = fit > 0.01; hlMat.opacity = fit * (0.22 + 0.14 * Math.sin(now / 280));
+    const showA = sstep(0.05, 0.15, ins) * (1 - sstep(0.4, 0.55, ins));
+    camera.updateMatrixWorld();
+    labels.forEach((l) => {
+      toCam.copy(camera.position).sub(l.a).normalize();
+      v3.copy(l.a).project(camera);
+      const o = v3.z < 1 ? (l.rb ? fit : showA) * clamp((l.n.dot(toCam) - 0.12) * 4, 0, 1) : 0;
+      l.el.style.opacity = o;
+      l.el.style.transform = "translate3d(" + ((v3.x * 0.5 + 0.5) * W) + "px," + ((-v3.y * 0.5 + 0.5) * Hh) + "px,0)";
+    });
+    const stg = ins < 0.4 ? 0 : ins < 0.75 ? 1 : 2;
+    if (stg !== stage) { stage = stg; eyebrow.textContent = STAGES[stg][0]; title.innerHTML = STAGES[stg][1]; }
+    ctl2.style.opacity = fit; ctl2.style.pointerEvents = fit > 0.6 ? "auto" : "none";
+    camera.setViewOffset(W, Hh, -W * side * (1 - sstep(0.84, 0.9, p)), 0, W, Hh);
+    renderer.render(scene, camera);
+  })();
 })();
 </script>
 </body>
