@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#262a30" />
   <meta name="color-scheme" content="dark" />
   <title>Breccia Blocks | Interlocking Blocks with Integrated Plaster</title>
+<meta name="claude:search" content="Breccia Blocks product website for an interlocking precast concrete block. Scrolling drives a 3D wall that fills with mortar and receives rebar, ending in a rotatable finished wall.">
   <meta name="claude:search" content="Marketing site for Breccia Blocks, an interlocking masonry block with integrated plaster, made in Batangas. Visitors can rotate an interactive 3D block, switch between 4-inch and 5-inch sizes, read the specs and email for a quote. Dark gray page with pastel orange accents; also known as a CMU or hollow block alternative." />
   <meta name="description" content="Breccia Blocks: interlocking masonry blocks with integrated plaster. A smarter way to build." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -631,12 +632,12 @@ for(let i=0;i<8000;i++){const g=60+Math.random()*195|0;x.fillStyle=`rgba(${g},${
 const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;return t}
 const tex=noise(),std=o=>new THREE.MeshStandardMaterial(o);
 const conc=std({vertexColors:true,roughness:1,bumpMap:tex,bumpScale:1.6,roughnessMap:tex,transparent:true});
-/* wall: running bond, half blocks close the staggered courses */
-const full=B.buildGeometry(Object.assign({},D,{cellSize:2.4})),half=B.buildGeometry(Object.assign({},D,{cellSize:2.4,length:(D.length-W.jointGap)/2,coreCount:1}));
+/* wall: stack bond, every course lines up so head joints and cores run straight from base to top */
+const full=B.buildGeometry(Object.assign({},D,{cellSize:2.4}));
 const guide=new THREE.LineBasicMaterial({color:0xaab0b8,transparent:true});
-for(let r=0;r<W.rows;r++){const h=(D.length-W.jointGap)/2;
- const list=r%2?[h,...Array(W.columns-1).fill(D.length),h]:Array(W.columns).fill(D.length);let x=-L/2;
- list.forEach(len=>{const m=new THREE.Mesh(len===D.length?full:half,conc);m.position.set(x+len/2,r*RH,0);m.castShadow=m.receiveShadow=true;S.add(m);
+for(let r=0;r<W.rows;r++){
+ const list=Array(W.columns).fill(D.length);let x=-L/2;
+ list.forEach(len=>{const m=new THREE.Mesh(full,conc);m.position.set(x+len/2,r*RH,0);m.castShadow=m.receiveShadow=true;S.add(m);
   const e=new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(len,D.height,D.width)),guide);e.position.set(x+len/2,r*RH+D.height/2,0);S.add(e);x+=len+W.jointGap})}
 /* mortar in the aligned cores and bed seams */
 const wet=std({color:0xc9762f,roughness:.2}),damp=std({color:0x5f554a,roughness:.55});
